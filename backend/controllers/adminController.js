@@ -1,12 +1,13 @@
 const Activity = require("../models/Activity");
 const User = require("../models/User");
 
-// Get all pending activities for admin review
+// 🔹 Get all pending activities (for admin review)
 const getPendingActivities = async (req, res) => {
   try {
-    const activities = await Activity.find({ status: "pending" }).sort({ createdAt: -1 });
+    const activities = await Activity.find({ status: "pending" })
+      .sort({ createdAt: -1 })
+      .populate("submittedBy", "name email"); // Populate user info
 
-    // Format activities with user info
     const formattedActivities = activities.map(activity => ({
       id: activity._id,
       title: activity.title,
@@ -15,7 +16,10 @@ const getPendingActivities = async (req, res) => {
       quantity: activity.quantity,
       unit: activity.unit,
       carbonImpact: activity.carbonImpact,
-      submittedBy: activity.submittedBy,
+      submittedBy: {
+        name: activity.submittedBy?.name || "Unknown",
+        email: activity.submittedBy?.email || "Unknown"
+      },
       videoFile: activity.videoFile,
       videoFileName: activity.videoFileName,
       videoFileType: activity.videoFileType,
@@ -30,17 +34,17 @@ const getPendingActivities = async (req, res) => {
   }
 };
 
-// Get all activities (for admin overview)
+// 🔹 Get all activities (for admin overview, with pagination and optional status filter)
 const getAllActivities = async (req, res) => {
   try {
     const { status, page = 1, limit = 10 } = req.query;
-    
     const filter = status && status !== "all" ? { status } : {};
-    
+
     const activities = await Activity.find(filter)
       .sort({ createdAt: -1 })
       .limit(limit * 1)
-      .skip((page - 1) * limit);
+      .skip((page - 1) * limit)
+      .populate("submittedBy", "name email");
 
     const total = await Activity.countDocuments(filter);
 
@@ -52,7 +56,10 @@ const getAllActivities = async (req, res) => {
       quantity: activity.quantity,
       unit: activity.unit,
       carbonImpact: activity.carbonImpact,
-      submittedBy: activity.submittedBy,
+      submittedBy: {
+        name: activity.submittedBy?.name || "Unknown",
+        email: activity.submittedBy?.email || "Unknown"
+      },
       videoFile: activity.videoFile,
       videoFileName: activity.videoFileName,
       videoFileType: activity.videoFileType,
@@ -62,11 +69,11 @@ const getAllActivities = async (req, res) => {
       createdAt: activity.createdAt,
     }));
 
-    res.json({ 
+    res.json({
       activities: formattedActivities,
       pagination: {
-        page,
-        limit,
+        page: Number(page),
+        limit: Number(limit),
         total,
         pages: Math.ceil(total / limit)
       }
@@ -77,12 +84,12 @@ const getAllActivities = async (req, res) => {
   }
 };
 
-// Approve or reject an activity
+// 🔹 Review an activity (approve/reject)
 const reviewActivity = async (req, res) => {
   try {
     const { activityId } = req.params;
     const { action } = req.body; // "approve" or "reject"
-    const adminEmail = req.user.email; // From auth middleware
+    const adminEmail = req.user?.email;
 
     if (!["approve", "reject"].includes(action)) {
       return res.status(400).json({ message: "Invalid action. Use 'approve' or 'reject'" });
@@ -97,19 +104,18 @@ const reviewActivity = async (req, res) => {
       return res.status(400).json({ message: "Activity has already been reviewed" });
     }
 
-    // Update activity status
     activity.status = action === "approve" ? "approved" : "rejected";
     activity.reviewedBy = adminEmail;
     activity.reviewedAt = new Date();
     await activity.save();
 
-    // If approved, update user's carbon stats
+    // If approved, update user stats
     if (action === "approve") {
       const user = await User.findOne({ email: activity.submittedBy });
       if (user) {
         user.totalCarbonSaved += activity.carbonImpact;
         user.totalActivities += 1;
-        user.points += 10; // Award 10 points per approved activity
+        user.points += 10;
         await user.save();
       }
     }
@@ -130,40 +136,38 @@ const reviewActivity = async (req, res) => {
   }
 };
 
-// Get admin dashboard stats
+// 🔹 Get admin dashboard stats
 const getAdminStats = async (req, res) => {
   try {
     const totalActivities = await Activity.countDocuments();
     const pendingActivities = await Activity.countDocuments({ status: "pending" });
     const approvedActivities = await Activity.countDocuments({ status: "approved" });
     const rejectedActivities = await Activity.countDocuments({ status: "rejected" });
-    
+
     const totalUsers = await User.countDocuments({ role: "user" });
-    
-    // Calculate total CO2 saved across all approved activities
+
     const approvedActivitiesData = await Activity.find({ status: "approved" });
-    const totalCO2Saved = approvedActivitiesData.reduce((sum, activity) => sum + activity.carbonImpact, 0);
-    
+    const totalCO2Saved = approvedActivitiesData.reduce((sum, a) => sum + a.carbonImpact, 0);
     const totalPointsAwarded = approvedActivities * 10;
 
-    const stats = {
-      totalActivities,
-      pendingActivities,
-      approvedActivities,
-      rejectedActivities,
-      totalUsers,
-      totalCO2Saved: Math.round(totalCO2Saved * 100) / 100,
-      totalPointsAwarded,
-    };
-
-    res.json({ stats });
+    res.json({
+      stats: {
+        totalActivities,
+        pendingActivities,
+        approvedActivities,
+        rejectedActivities,
+        totalUsers,
+        totalCO2Saved: Math.round(totalCO2Saved * 100) / 100,
+        totalPointsAwarded,
+      }
+    });
   } catch (error) {
     console.error("Error fetching admin stats:", error);
     res.status(500).json({ message: "Server error" });
   }
 };
 
-// Get leaderboard data
+// 🔹 Get leaderboard data
 const getLeaderboard = async (req, res) => {
   try {
     const users = await User.find({ role: "user" })
